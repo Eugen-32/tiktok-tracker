@@ -48,7 +48,21 @@ jobs:
         run: pip install --quiet --upgrade yt-dlp curl_cffi
 
       - name: Scan TikTok
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
         run: python track.py video_tracks.json ${{ github.event_name == 'workflow_dispatch' && inputs.force && '--force' || '' }}
+
+      - name: Tell Telegram that the scan failed
+        if: failure()
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+        run: |
+          [ -n "$TELEGRAM_TOKEN" ] && [ -n "$TELEGRAM_CHAT" ] || exit 0
+          curl -s -o /dev/null "https://api.telegram.org/bot$TELEGRAM_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT" \
+            --data-urlencode "text=⚠️ Сбор статистики TikTok не сработал. Подробности: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Save data (single commit on branch "data", history is not kept)
         run: |

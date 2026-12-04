@@ -12,6 +12,8 @@ from pathlib import Path
 
 from yt_dlp import YoutubeDL
 
+import notify
+
 ACCOUNT = {'id': 557, 'platform': 'tiktok', 'username': 'pullupinthepulla'}
 TRACKS = Path(sys.argv[1] if len(sys.argv) > 1 else 'video_tracks.json')
 SCAN_LIMIT = 30
@@ -100,6 +102,7 @@ def main():
     cutoff = now - KEEP
     data['videos'] = {k: v for k, v in data['videos'].items()
                       if (parse(v['published_at']) or parse(v['first_seen'])) >= cutoff}
+    notify.notify(data, now)
     TRACKS.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding='utf-8')
     fresh = sum(1 for v in data['videos'].values()
                 if v['published_at'] and now - parse(v['published_at']) < timedelta(days=7))
