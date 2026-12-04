@@ -87,8 +87,9 @@ def alerts(data, now):
                 usual = statistics.median(peers)
                 if usual and views >= FAST_FACTOR * usual and views >= 1000:
                     done.append('fast')
+                    times = f'{views / usual:.1f}'.replace('.', ',')
                     messages.append(f'🚀 Ролик разгоняется: {link}\n{fmt(views)} просмотров за {_age(age)} — '
-                                    f'в {views / usual:.1f} раза больше обычного ({fmt(round(usual))})')
+                                    f'в {times} раза больше обычного ({fmt(round(usual))})')
     if first_run:
         return []        # first time: just remember the current state, don't flood with old news
     return messages
