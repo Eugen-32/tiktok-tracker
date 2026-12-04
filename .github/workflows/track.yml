@@ -9,6 +9,10 @@ on:
         description: 'Scan even if not due'
         type: boolean
         default: true
+      test_message:
+        description: 'Send a test message to Telegram'
+        type: boolean
+        default: false
 
 concurrency:
   group: track
@@ -46,6 +50,13 @@ jobs:
 
       - name: Install yt-dlp
         run: pip install --quiet --upgrade yt-dlp curl_cffi
+
+      - name: Test message
+        if: github.event_name == 'workflow_dispatch' && inputs.test_message
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+        run: python -c "import notify; assert notify.send('✅ Уведомления о роликах TikTok подключены. Сюда будут приходить 100k, быстрые старты и сбои сбора.')"
 
       - name: Scan TikTok
         env:
