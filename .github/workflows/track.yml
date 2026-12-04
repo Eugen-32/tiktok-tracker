@@ -1,0 +1,53 @@
+name: track
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Scan even if not due'
+        type: boolean
+        default: true
+
+concurrency:
+  group: track
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch current data (branch "data")
+        run: |
+          git fetch origin data --depth=1 || true
+          git show origin/data:video_tracks.json > video_tracks.json 2>/dev/null || echo '{}' > video_tracks.json
+          cp video_tracks.json /tmp/prev.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install yt-dlp
+        run: pip install --quiet --upgrade yt-dlp curl_cffi
+
+      - name: Scan TikTok
+        run: python track.py video_tracks.json ${{ github.event_name == 'workflow_dispatch' && inputs.force && '--force' || '' }}
+
+      - name: Save data (single commit on branch "data", history is not kept)
+        run: |
+          if cmp -s video_tracks.json /tmp/prev.json; then echo "nothing new"; exit 0; fi
+          mkdir -p /tmp/out && cp video_tracks.json /tmp/out/
+          cd /tmp/out
+          git init -q -b data
+          git config user.name "tracker"
+          git config user.email "tracker@users.noreply.github.com"
+          git add video_tracks.json
+          git commit -q -m "snapshot $(date -u +%FT%TZ)"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
