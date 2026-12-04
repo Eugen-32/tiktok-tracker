@@ -56,6 +56,7 @@ def scan():
         videos.append({'id': str(e['id']), 'title': (e.get('title') or e.get('description') or str(e['id'])).strip(),
                        'url': e.get('url') or f"{profile}/video/{e['id']}",
                        'time': datetime.fromtimestamp(stamp, timezone.utc).isoformat() if stamp else None,
+                       'thumb': (e.get('thumbnails') or [{}])[-1].get('url') or e.get('thumbnail'), 'duration': number('duration'),
                        'views': number('view_count'), 'likes': number('like_count'),
                        'comments': number('comment_count'), 'shares': number('repost_count')})
     if not videos:
@@ -93,9 +94,12 @@ def main():
                 'published_at': video['time'], 'published_how': 'platform' if video['time'] else None,
                 'first_seen': now.isoformat(), 'snapshots': []}
         published = parse(track['published_at'])
+        track['thumb'] = video['thumb'] or track.get('thumb')
         if track['snapshots'] and (published is None or now - published > STOP_AGE):
             continue
         track['title'] = video['title']
+        track['thumb'] = video['thumb'] or track.get('thumb')
+        track['duration'] = video['duration'] or track.get('duration')
         track['snapshots'].append({'t': now.isoformat(), 'views': video['views'], 'likes': video['likes'],
                                    'comments': video['comments'], 'shares': video['shares'], 'src': 'cloud'})
     data['scans'][str(ACCOUNT['id'])] = now.isoformat()
