@@ -6,6 +6,7 @@ Same file format as studio_tracker.py: {"videos": {"tiktok:<id>": {...}}, "scans
 """
 import json
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -71,7 +72,15 @@ def main():
     if not due(data, now) and '--force' not in sys.argv:
         print('not due')
         return
-    videos = scan()
+    for attempt in range(3):                       # TikTok sometimes fails once; try again before giving up
+        try:
+            videos = scan()
+            break
+        except (Exception, SystemExit) as error:
+            print(f'attempt {attempt + 1} failed: {error}', file=sys.stderr)
+            if attempt == 2:
+                raise SystemExit(f'TikTok scan failed 3 times: {error}')
+            time.sleep(20)
     now = datetime.now(timezone.utc)
     for video in videos:
         key = f"tiktok:{video['id']}"
