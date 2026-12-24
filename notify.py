@@ -62,6 +62,16 @@ def _age(delta):
     return f'{hours:.0f} ч' if hours < 48 else f'{hours / 24:.0f} д'
 
 
+def mark_reached(data, key, views):
+    """Remember the goals a video had already passed, so no alert is sent for them."""
+    data['notified'][key] = [f'goal{goal}' for goal in MILESTONES if views >= goal]
+
+
+def _channel(track):
+    name = track['url'].partition('/@')[2].partition('/')[0]
+    return f'@{name}\n' if name else ''
+
+
 def alerts(data, now):
     """Messages that are due now; marks them as sent in data['notified']."""
     first_run = 'notified' not in data
@@ -80,15 +90,16 @@ def alerts(data, now):
             tag = f'goal{goal}'
             if views >= goal and tag not in done:
                 done.append(tag)
-                messages.append(f'🎯 {fmt(goal)}! {link}\n{fmt(views)} просмотров за {_age(age)}')
+                messages.append(f'🎯 {fmt(goal)}! {link}\n{_channel(track)}{fmt(views)} просмотров за {_age(age)}')
         if 'fast' not in done and FAST_AGES[0] <= age <= FAST_AGES[1]:
-            peers = [v for t in tracks if t is not track for v in [value_at(t, age)] if v]
+            peers = [v for t in tracks if t is not track and t['account_id'] == track['account_id']
+                     for v in [value_at(t, age)] if v is not None]
             if len(peers) >= FAST_MIN_PEERS:
                 usual = statistics.median(peers)
                 if usual and views >= FAST_FACTOR * usual and views >= 1000:
                     done.append('fast')
                     times = f'{views / usual:.1f}'.replace('.', ',')
-                    messages.append(f'🚀 Ролик разгоняется: {link}\n{fmt(views)} просмотров за {_age(age)} — '
+                    messages.append(f'🚀 Ролик разгоняется: {link}\n{_channel(track)}{fmt(views)} просмотров за {_age(age)} — '
                                     f'в {times} раза больше обычного ({fmt(round(usual))})')
     if first_run:
         return []        # first time: just remember the current state, don't flood with old news

@@ -14,11 +14,13 @@ from yt_dlp import YoutubeDL
 
 import notify
 
-ACCOUNT = {'id': 557, 'platform': 'tiktok', 'username': 'pullupinthepulla'}
+# ids are the account ids in Schedule & Chill, the desktop app matches channels by them
+ACCOUNTS = {481: 'tiltzone1337', 557: 'pullupinthepulla', 1068: 'kiliiml', 1069: '0crevenheaven', 1070: 'borispolish'}
 TRACKS = Path(sys.argv[1] if len(sys.argv) > 1 else 'video_tracks.json')
-SCAN_LIMIT = 30
+SCAN_LIMIT = 50                       # 5 videos a day for 8 days, with some room
 STOP_AGE = timedelta(days=8)
-KEEP = timedelta(days=120)
+KEEP = timedelta(days=30)             # the desktop app keeps its own copy for 120 days
+ATTEMPTS = 3
 
 
 class Quiet:
@@ -32,17 +34,23 @@ def parse(value):
     return datetime.fromisoformat(value) if value else None
 
 
-def due(data, now):
-    """Every run while a video is younger than 6 h, otherwise every ~30 min (to catch new uploads early)."""
-    last = parse(data['scans'].get(str(ACCOUNT['id'])))
-    ages = [now - parse(v['published_at']) for v in data['videos'].values() if v.get('published_at')]
+def due(data, account, now):
+    """Every run while the channel has a video younger than 6 h, otherwise every ~30 min (to catch new uploads early)."""
+    last = parse(data['scans'].get(str(account)))
+    ages = [now - parse(v['published_at']) for v in data['videos'].values()
+            if v['account_id'] == account and v.get('published_at')]
     if min(ages, default=timedelta(days=99)) < timedelta(hours=6):
         return True
     return not last or now - last >= timedelta(minutes=28)
 
 
-def scan():
-    profile = f"https://www.tiktok.com/@{ACCOUNT['username']}"
+def gap(age):
+    """Time between two snapshots of a video: every run for 12 h, then growing to 2 h. Keeps the file small."""
+    return timedelta(0) if age < timedelta(hours=12) else min(age / 24, timedelta(hours=2)) - timedelta(minutes=3)
+
+
+def scan(username):
+    profile = f"https://www.tiktok.com/@{username}"
     options = {'quiet': True, 'no_warnings': True, 'logger': Quiet(), 'extract_flat': 'in_playlist',
                'playlistend': SCAN_LIMIT, 'skip_download': True, 'socket_timeout': 20}
     with YoutubeDL(options) as ydl:
@@ -60,8 +68,34 @@ def scan():
                        'views': number('view_count'), 'likes': number('like_count'),
                        'comments': number('comment_count'), 'shares': number('repost_count')})
     if not videos:
-        raise SystemExit('TikTok returned no videos (blocked or profile unavailable)')
+        raise RuntimeError('TikTok returned no videos (blocked or profile unavailable)')
     return videos
+
+
+def record(data, account, videos, now):
+    """Add one snapshot of a channel's videos."""
+    first_scan = str(account) not in data['scans']
+    for video in videos:
+        key = f"tiktok:{video['id']}"
+        track = data['videos'].get(key)
+        if track is None:
+            track = data['videos'][key] = {
+                'platform': 'tiktok', 'account_id': account, 'title': video['title'], 'url': video['url'],
+                'published_at': video['time'], 'published_how': 'platform' if video['time'] else None,
+                'first_seen': now.isoformat(), 'snapshots': []}
+            if first_scan and 'notified' in data:
+                notify.mark_reached(data, key, video['views'])     # a new channel's old hits are not news
+        published = parse(track['published_at'])
+        track['thumb'] = video['thumb'] or track.get('thumb')
+        if track['snapshots'] and (published is None or now - published > STOP_AGE):
+            continue
+        track['title'] = video['title']
+        track['duration'] = video['duration'] or track.get('duration')
+        if track['snapshots'] and now - parse(track['snapshots'][-1]['t']) < gap(now - published):
+            continue
+        track['snapshots'].append({'t': now.isoformat(), 'views': video['views'], 'likes': video['likes'],
+                                   'comments': video['comments'], 'shares': video['shares'], 'src': 'cloud'})
+    data['scans'][str(account)] = now.isoformat()
 
 
 def main():
@@ -72,37 +106,31 @@ def main():
         data = {}
     data.setdefault('videos', {})
     data.setdefault('scans', {})
-    if not due(data, now) and '--force' not in sys.argv:
+    waiting = [a for a in ACCOUNTS if '--force' in sys.argv or due(data, a, now)]
+    if not waiting:
         print('not due')
         return
-    for attempt in range(3):                       # TikTok sometimes fails once; try again before giving up
-        try:
-            videos = scan()
+    found = 0
+    for attempt in range(ATTEMPTS):                # TikTok sometimes fails once; try those channels again
+        failed = []
+        for account in waiting:
+            try:
+                videos = scan(ACCOUNTS[account])
+            except Exception as error:
+                print(f'@{ACCOUNTS[account]}: attempt {attempt + 1} failed: {error}', file=sys.stderr)
+                failed.append(account)
+                continue
+            record(data, account, videos, datetime.now(timezone.utc))
+            found += 1
+            print(f'@{ACCOUNTS[account]}: {len(videos)} videos')
+        waiting = failed
+        if not waiting:
             break
-        except (Exception, SystemExit) as error:
-            print(f'attempt {attempt + 1} failed: {error}', file=sys.stderr)
-            if attempt == 2:
-                raise SystemExit(f'TikTok scan failed 3 times: {error}')
+        if attempt < ATTEMPTS - 1:
             time.sleep(20)
+    if not found:
+        raise SystemExit(f'TikTok scan failed {ATTEMPTS} times for every channel')
     now = datetime.now(timezone.utc)
-    for video in videos:
-        key = f"tiktok:{video['id']}"
-        track = data['videos'].get(key)
-        if track is None:
-            track = data['videos'][key] = {
-                'platform': 'tiktok', 'account_id': ACCOUNT['id'], 'title': video['title'], 'url': video['url'],
-                'published_at': video['time'], 'published_how': 'platform' if video['time'] else None,
-                'first_seen': now.isoformat(), 'snapshots': []}
-        published = parse(track['published_at'])
-        track['thumb'] = video['thumb'] or track.get('thumb')
-        if track['snapshots'] and (published is None or now - published > STOP_AGE):
-            continue
-        track['title'] = video['title']
-        track['thumb'] = video['thumb'] or track.get('thumb')
-        track['duration'] = video['duration'] or track.get('duration')
-        track['snapshots'].append({'t': now.isoformat(), 'views': video['views'], 'likes': video['likes'],
-                                   'comments': video['comments'], 'shares': video['shares'], 'src': 'cloud'})
-    data['scans'][str(ACCOUNT['id'])] = now.isoformat()
     cutoff = now - KEEP
     data['videos'] = {k: v for k, v in data['videos'].items()
                       if (parse(v['published_at']) or parse(v['first_seen'])) >= cutoff}
@@ -110,7 +138,7 @@ def main():
     TRACKS.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding='utf-8')
     fresh = sum(1 for v in data['videos'].values()
                 if v['published_at'] and now - parse(v['published_at']) < timedelta(days=7))
-    print(f'scanned {len(videos)} videos, {fresh} younger than 7 days')
+    print(f'{found} channels read, {fresh} videos younger than 7 days')
 
 
 if __name__ == '__main__':
